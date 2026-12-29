@@ -323,13 +323,38 @@ pub fn format_filter_report(filter: &Filter) -> String {
     out
 }
 
+/// High-priority highlight rule for Trace of Echoes / Quest / Dungeon Key / Collectible drops.
+///
+/// Uses bright Neon Magenta (`#FF00FF`) so rare key drops stand out against ground clutter.
+pub fn trace_of_echoes_rule() -> Rule {
+    Rule {
+        name: "Highlight Trace of Echoes / Keys".to_string(),
+        enabled: true,
+        visibility: Visibility::Recolor as i32,
+        color: Some(0xFFFF00FF),
+        conditions: vec![Condition {
+            r#type: ConditionType::ItemTypeMatch as i32,
+            params1: vec![
+                446851, // Quest
+                446859, // DungeonKey
+                446847, // Collectible
+            ],
+            params2: vec![],
+            value1: None,
+            value2: None,
+            value3: None,
+        }],
+    }
+}
+
 /// Build a starter preset filter so new users can immediately test & export.
 pub fn starter_filter() -> Filter {
     Filter {
         name: "Endgame Starter".to_string(),
-        unknown1: 3,
+        unknown1: 4,
         unknown2: 1,
         rules: vec![
+            trace_of_echoes_rule(),
             Rule {
                 name: "Highlight Mythic Uniques".to_string(),
                 enabled: true,

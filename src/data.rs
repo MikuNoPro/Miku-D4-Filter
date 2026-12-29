@@ -77,12 +77,16 @@ pub const ITEM_TYPES: &[ItemTypeEntry] = &[
     ItemTypeEntry { id: 446834, name: "Shield", category: ItemCategory::Offhand },
     ItemTypeEntry { id: 446826, name: "Focus", category: ItemCategory::Offhand },
     ItemTypeEntry { id: 446827, name: "Totem", category: ItemCategory::Offhand },
-    // Other
+    // Other / Keys & Quest
+    ItemTypeEntry { id: 446851, name: "Quest (Trace of Echoes / Quest)", category: ItemCategory::Other },
+    ItemTypeEntry { id: 446859, name: "Dungeon Key (Sigil / Key)", category: ItemCategory::Other },
+    ItemTypeEntry { id: 446847, name: "Collectible", category: ItemCategory::Other },
+    ItemTypeEntry { id: 446843, name: "Consumable", category: ItemCategory::Other },
+    ItemTypeEntry { id: 446858, name: "Demon Scroll", category: ItemCategory::Other },
     ItemTypeEntry { id: 446839, name: "Gem", category: ItemCategory::Other },
     ItemTypeEntry { id: 446840, name: "Rune", category: ItemCategory::Other },
     ItemTypeEntry { id: 446841, name: "Rune of Ritual", category: ItemCategory::Other },
     ItemTypeEntry { id: 446842, name: "Rune of Invocation", category: ItemCategory::Other },
-    ItemTypeEntry { id: 446859, name: "Dungeon Key", category: ItemCategory::Other },
     ItemTypeEntry { id: 446860, name: "Elixir", category: ItemCategory::Other },
 ];
 

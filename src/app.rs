@@ -6,7 +6,7 @@ use eframe::egui;
 
 use crate::codec::{
     decode_filter_code, encode_filter_code, format_filter_report, starter_filter,
-    summarize_condition, MAX_IN_GAME_RULES,
+    summarize_condition, trace_of_echoes_rule, MAX_IN_GAME_RULES,
 };
 use crate::data::{ItemCategory, COLOR_PRESETS, ITEM_TYPES};
 use crate::logger::{ErrorLogger, LogLevel};
@@ -350,6 +350,24 @@ impl D4FilterApp {
                         }
                     });
                 });
+                if ui
+                    .button("🌟 Thêm Rule nổi bật Trace of Echoes / Keys")
+                    .on_hover_text(
+                        "Chèn rule ưu tiên hàng đầu màu Neon Hồng (#FF00FF) cho Quest / Dungeon Key / Collectible",
+                    )
+                    .clicked()
+                {
+                    self.filter.rules.insert(0, trace_of_echoes_rule());
+                    self.selected_rule = Some(0);
+                    self.logger.info(
+                        "RULE-ECHO",
+                        "Đã chèn rule nổi bật Trace of Echoes / Keys (màu #FF00FF) lên vị trí #1.",
+                    );
+                    self.set_status(
+                        "Đã thêm rule nổi bật Trace of Echoes / Keys lên đầu danh sách!",
+                        false,
+                    );
+                }
                 ui.label(
                     egui::RichText::new("Thứ tự ưu tiên từ trên xuống (khớp rule đầu tiên).")
                         .small()
