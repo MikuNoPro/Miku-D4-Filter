@@ -1,0 +1,5 @@
+/target/
+*.exe
+*.log
+updater_config.json
+_apply_update.cmd
