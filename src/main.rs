@@ -5,6 +5,8 @@ mod codec;
 mod data;
 mod logger;
 mod maxroll;
+mod preview;
+mod profiles;
 mod proto;
 mod updater;
 

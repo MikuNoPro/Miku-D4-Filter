@@ -13,6 +13,10 @@ use crate::logger::{ErrorLogger, LogLevel};
 use crate::maxroll::{
     convert_profile_to_filter, fetch_maxroll_planner, MaxrollConvertOptions, MaxrollPlanner,
 };
+use crate::preview::{draw_sanctuary_preview, PreviewMode};
+use crate::profiles::{
+    delete_profile, list_profiles, load_profile, save_profile, BuiltinPreset,
+};
 use crate::proto::{
     argb_to_rgb, property_mask, rarity_mask, rgb_to_argb, Condition, ConditionType, Filter, Rule,
     Visibility,
@@ -33,8 +37,13 @@ enum BottomTab {
 
 pub struct D4FilterApp {
     filter: Filter,
+    undo_stack: Vec<Filter>,
     selected_rule: Option<usize>,
+    preview_mode: PreviewMode,
+    rule_search: String,
     item_type_search: String,
+    saved_profiles: Vec<String>,
+    selected_profile: Option<String>,
     import_input: String,
     maxroll_input: String,
     maxroll_planner: Option<MaxrollPlanner>,
@@ -56,15 +65,21 @@ impl D4FilterApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         configure_fonts_and_style(&cc.egui_ctx);
         let filter = starter_filter();
+        let saved_profiles = list_profiles();
         let mut logger = ErrorLogger::new(300);
         logger.info(
             "APP-START",
-            format!("Khởi động Diablo 4 Loot Filter Builder v{CURRENT_VERSION} (renderer: wgpu)."),
+            format!("Khởi động Miku D4 Filter v{CURRENT_VERSION} (renderer: wgpu)."),
         );
         Self {
             selected_rule: if filter.rules.is_empty() { None } else { Some(0) },
             filter,
+            undo_stack: Vec::new(),
+            preview_mode: PreviewMode::MultiDropComparison,
+            rule_search: String::new(),
             item_type_search: String::new(),
+            saved_profiles,
+            selected_profile: None,
             import_input: String::new(),
             maxroll_input: String::new(),
             maxroll_planner: None,
@@ -80,6 +95,62 @@ impl D4FilterApp {
             latest_release: None,
             bottom_tab: BottomTab::Export,
             status_msg: None,
+        }
+    }
+
+    fn push_undo(&mut self) {
+        if self.undo_stack.len() >= 30 {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(self.filter.clone());
+    }
+
+    fn undo(&mut self) {
+        if let Some(prev) = self.undo_stack.pop() {
+            self.filter = prev;
+            self.selected_rule = if self.filter.rules.is_empty() {
+                None
+            } else {
+                Some(
+                    self.selected_rule
+                        .unwrap_or(0)
+                        .min(self.filter.rules.len() - 1),
+                )
+            };
+            self.set_status("Đã hoàn tác (Undo) thao tác gần nhất.", false);
+        }
+    }
+
+    fn save_current_profile(&mut self) {
+        match save_profile(&self.filter) {
+            Ok((stem, path)) => {
+                self.saved_profiles = list_profiles();
+                self.selected_profile = Some(stem.clone());
+                let msg = format!("Đã lưu profile \"{stem}\" tại {}", path.display());
+                self.logger.info("PROF-SAVE", msg.clone());
+                self.set_status(msg, false);
+            }
+            Err(err) => {
+                self.logger.error("ERR-PROF-SAVE", err.clone());
+                self.set_status(err, true);
+            }
+        }
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let undo_pressed = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z));
+        let save_pressed = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S));
+        let new_pressed = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::N));
+
+        if undo_pressed {
+            self.undo();
+        } else if save_pressed {
+            self.save_current_profile();
+        } else if new_pressed {
+            self.add_new_rule();
         }
     }
 
@@ -263,6 +334,7 @@ impl D4FilterApp {
     }
 
     fn add_new_rule(&mut self) {
+        self.push_undo();
         let next_idx = self.filter.rules.len() + 1;
         self.filter.rules.push(Rule {
             name: format!("Rule #{}", next_idx),
@@ -276,11 +348,12 @@ impl D4FilterApp {
 
     fn draw_top_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("top_bar")
-            .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(12.0, 8.0)))
+            .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(12.0, 6.0)))
             .show(ctx, |ui| {
+                // Row 1: Title, Filter Name, Quick Copy, Undo, Update
                 ui.horizontal_wrapped(|ui| {
                     ui.heading(
-                        egui::RichText::new("⚔ Diablo 4 Loot Filter Builder")
+                        egui::RichText::new("⚔ Miku D4 Filter")
                             .color(egui::Color32::from_rgb(235, 185, 100))
                             .strong(),
                     );
@@ -289,7 +362,7 @@ impl D4FilterApp {
                     ui.label("Tên Filter:");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter.name)
-                            .desired_width(220.0)
+                            .desired_width(190.0)
                             .hint_text("Nhập tên bộ lọc..."),
                     );
 
@@ -315,20 +388,133 @@ impl D4FilterApp {
                         {
                             self.show_updater_window = true;
                         }
-                        if ui.button("🗑 Xóa tất cả").clicked() {
+                        if ui
+                            .button("📋 Copy Code D4")
+                            .on_hover_text("Copy ngay mã Import Diablo 4 vào clipboard")
+                            .clicked()
+                        {
+                            let code = encode_filter_code(&self.filter);
+                            let len = code.len();
+                            ui.output_mut(|o| o.copied_text = code);
+                            self.set_status(
+                                format!("Đã copy mã Import Diablo 4 ({len} ký tự) vào clipboard!"),
+                                false,
+                            );
+                        }
+                        let can_undo = !self.undo_stack.is_empty();
+                        if ui
+                            .add_enabled(
+                                can_undo,
+                                egui::Button::new(format!("↩ Undo ({})", self.undo_stack.len())),
+                            )
+                            .on_hover_text("Hoàn tác thao tác gần nhất (Ctrl+Z)")
+                            .clicked()
+                        {
+                            self.undo();
+                        }
+                    });
+                });
+
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(2.0);
+
+                // Row 2: Local Profiles, Quick Presets, Maxroll, Clear
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("📁 Profile:");
+                    let current_prof = self
+                        .selected_profile
+                        .as_deref()
+                        .unwrap_or("-- Chọn Profile đã lưu --");
+                    let mut profile_to_load: Option<String> = None;
+                    egui::ComboBox::from_id_salt("saved_profiles_combo")
+                        .selected_text(current_prof)
+                        .width(180.0)
+                        .show_ui(ui, |ui| {
+                            if self.saved_profiles.is_empty() {
+                                ui.label(egui::RichText::new("(Chưa có profile nào)").weak());
+                            } else {
+                                for name in &self.saved_profiles {
+                                    let is_sel = self.selected_profile.as_deref() == Some(name.as_str());
+                                    if ui.selectable_label(is_sel, name).clicked() {
+                                        profile_to_load = Some(name.clone());
+                                    }
+                                }
+                            }
+                        });
+                    if let Some(stem) = profile_to_load {
+                        match load_profile(&stem) {
+                            Ok(loaded) => {
+                                self.push_undo();
+                                self.selected_rule = if loaded.rules.is_empty() { None } else { Some(0) };
+                                self.filter = loaded;
+                                self.selected_profile = Some(stem.clone());
+                                let msg = format!("Đã mở profile \"{stem}\".");
+                                self.logger.info("PROF-LOAD", msg.clone());
+                                self.set_status(msg, false);
+                            }
+                            Err(err) => {
+                                self.logger.error("ERR-PROF-LOAD", err.clone());
+                                self.set_status(err, true);
+                            }
+                        }
+                    }
+                    if ui
+                        .button("💾 Lưu Profile")
+                        .on_hover_text("Lưu bộ lọc hiện tại vào thư mục profiles/ (Ctrl+S)")
+                        .clicked()
+                    {
+                        self.save_current_profile();
+                    }
+                    if let Some(sel) = self.selected_profile.clone() {
+                        if ui
+                            .button("🗑 Xóa Profile")
+                            .on_hover_text("Xóa profile đang chọn khỏi ổ đĩa")
+                            .clicked()
+                        {
+                            match delete_profile(&sel) {
+                                Ok(()) => {
+                                    self.saved_profiles = list_profiles();
+                                    self.selected_profile = None;
+                                    self.logger.info("PROF-DEL", format!("Đã xóa profile \"{sel}\"."));
+                                    self.set_status(format!("Đã xóa profile \"{sel}\"."), false);
+                                }
+                                Err(err) => {
+                                    self.logger.error("ERR-PROF-DEL", err.clone());
+                                    self.set_status(err, true);
+                                }
+                            }
+                        }
+                    }
+
+                    ui.separator();
+
+                    // Quick Builtin Presets menu
+                    ui.menu_button("✨ Mẫu nhanh (Presets) ▾", |ui| {
+                        for preset in BuiltinPreset::ALL {
+                            if ui.button(preset.label()).clicked() {
+                                self.push_undo();
+                                self.filter = preset.build();
+                                self.selected_rule = Some(0);
+                                let msg = format!("Đã nạp mẫu: {}", preset.label());
+                                self.logger.info("PRESET-LOAD", msg.clone());
+                                self.set_status(msg, false);
+                                ui.close_menu();
+                            }
+                        }
+                    });
+
+                    if ui.button("🔥 Nhập từ Maxroll").clicked() {
+                        self.bottom_tab = BottomTab::MaxrollImport;
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("🗑 Xóa tất cả Rules").clicked() {
+                            self.push_undo();
                             self.filter.rules.clear();
                             self.selected_rule = None;
                             self.logger.info("FILTER-CLEAR", "Đã xóa toàn bộ rules.");
-                            self.set_status("Đã xóa toàn bộ rules.", false);
-                        }
-                        if ui.button("✨ Nạp mẫu Starter").clicked() {
-                            self.filter = starter_filter();
-                            self.selected_rule = Some(0);
-                            self.logger.info("FILTER-STARTER", "Đã nạp bộ lọc mẫu Endgame Starter.");
-                            self.set_status("Đã nạp bộ lọc mẫu Endgame Starter.", false);
-                        }
-                        if ui.button("🔥 Nhập từ Maxroll").clicked() {
-                            self.bottom_tab = BottomTab::MaxrollImport;
+                            self.set_status("Đã xóa toàn bộ rules (nhấn Ctrl+Z để hoàn tác).", false);
                         }
                     });
                 });
@@ -357,6 +543,7 @@ impl D4FilterApp {
                     )
                     .clicked()
                 {
+                    self.push_undo();
                     self.filter.rules.insert(0, trace_of_echoes_rule());
                     self.selected_rule = Some(0);
                     self.logger.info(
@@ -368,8 +555,28 @@ impl D4FilterApp {
                         false,
                     );
                 }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.rule_search)
+                            .desired_width(135.0)
+                            .hint_text("🔍 Tìm rule..."),
+                    );
+                    if ui.small_button("☑ Bật hết").clicked() {
+                        self.push_undo();
+                        for r in &mut self.filter.rules {
+                            r.enabled = true;
+                        }
+                    }
+                    if ui.small_button("☐ Tắt hết").clicked() {
+                        self.push_undo();
+                        for r in &mut self.filter.rules {
+                            r.enabled = false;
+                        }
+                    }
+                });
                 ui.label(
-                    egui::RichText::new("Thứ tự ưu tiên từ trên xuống (khớp rule đầu tiên).")
+                    egui::RichText::new("Thứ tự ưu tiên từ trên xuống • Phím tắt: Ctrl+N / Ctrl+S / Ctrl+Z")
                         .small()
                         .weak(),
                 );
@@ -381,9 +588,15 @@ impl D4FilterApp {
                 let mut delete: Option<usize> = None;
 
                 let rule_count = self.filter.rules.len();
+                let search_q = self.rule_search.trim().to_lowercase();
 
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for idx in 0..rule_count {
+                        if !search_q.is_empty()
+                            && !self.filter.rules[idx].name.to_lowercase().contains(&search_q)
+                        {
+                            continue;
+                        }
                         let is_selected = self.selected_rule == Some(idx);
                         let rule = &mut self.filter.rules[idx];
                         let vis = Visibility::try_from(rule.visibility).unwrap_or(Visibility::Show);
@@ -486,21 +699,25 @@ impl D4FilterApp {
                 });
 
                 if let Some(i) = move_up {
+                    self.push_undo();
                     self.filter.rules.swap(i, i - 1);
                     if self.selected_rule == Some(i) {
                         self.selected_rule = Some(i - 1);
                     }
                 } else if let Some(i) = move_down {
+                    self.push_undo();
                     self.filter.rules.swap(i, i + 1);
                     if self.selected_rule == Some(i) {
                         self.selected_rule = Some(i + 1);
                     }
                 } else if let Some(i) = duplicate {
+                    self.push_undo();
                     let mut cloned = self.filter.rules[i].clone();
                     cloned.name = format!("{} (Copy)", cloned.name);
                     self.filter.rules.insert(i + 1, cloned);
                     self.selected_rule = Some(i + 1);
                 } else if let Some(i) = delete {
+                    self.push_undo();
                     self.filter.rules.remove(i);
                     self.selected_rule = if self.filter.rules.is_empty() {
                         None
@@ -933,11 +1150,16 @@ impl D4FilterApp {
                 return;
             }
 
-            let rule = &mut self.filter.rules[rule_idx];
-
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.heading(format!("Chỉnh sửa Rule #{}", rule_idx + 1));
                 ui.separator();
+
+                // Realistic Sanctuary Ground Drop Preview (Beams + GA Stars + Multi-Drop)
+                let rule_snapshot = self.filter.rules[rule_idx].clone();
+                draw_sanctuary_preview(ui, &self.filter, &rule_snapshot, &mut self.preview_mode);
+                ui.add_space(10.0);
+
+                let rule = &mut self.filter.rules[rule_idx];
 
                 // --- General settings ---
                 egui::Grid::new("rule_general_grid")
@@ -1055,6 +1277,7 @@ impl D4FilterApp {
 
 impl eframe::App for D4FilterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_shortcuts(ctx);
         self.poll_maxroll_fetch();
         self.poll_updater(ctx);
         self.draw_top_bar(ctx);
